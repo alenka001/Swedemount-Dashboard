@@ -60,21 +60,35 @@ def load_csv_robust(file_path_or_buffer):
     if hasattr(file_path_or_buffer, 'seek'): 
         file_path_or_buffer.seek(0)
     try:
-        content = file_path_or_buffer.read(8192).decode('utf-8', errors='ignore')
+        content = file_path_or_buffer.read(16384).decode('utf-8-sig', errors='ignore')
     except:
         file_path_or_buffer.seek(0)
-        content = file_path_or_buffer.read(8192).decode('latin1', errors='ignore')
+        content = file_path_or_buffer.read(16384).decode('latin1', errors='ignore')
     if hasattr(file_path_or_buffer, 'seek'): 
         file_path_or_buffer.seek(0)
     
+    # Kontrollera första raden för korrekt separator
+    first_line = content.splitlines()[0] if content.splitlines() else content
     skip = 2 if "Swedemount - SKU Report;;" in content else 0
-    sep = ';' if content.count(';') > content.count(',') else ','
-    for enc in ['utf-8', 'latin1', 'cp1252']:
+    sep = ';' if first_line.count(';') >= first_line.count(',') else ','
+    
+    for enc in ['utf-8-sig', 'utf-8', 'latin1', 'cp1252']:
         try:
             if hasattr(file_path_or_buffer, 'seek'): 
                 file_path_or_buffer.seek(0)
-            df = pd.read_csv(file_path_or_buffer, sep=sep, encoding=enc, skiprows=skip, low_memory=False, dtype=str)
-            df.columns = [c.strip() for c in df.columns] 
+            df = pd.read_csv(
+                file_path_or_buffer, 
+                sep=sep, 
+                encoding=enc, 
+                skiprows=skip, 
+                low_memory=False, 
+                dtype=str
+            )
+            # Rensa bort mellanslag och dolda BOM-tecken (\ufeff) från alla kolumnnamn
+            df.columns = [str(c).replace('\ufeff', '').strip() for c in df.columns]
+            # Om hela filen ändå hamnade i en enda kolumn, prova andra separatorn
+            if len(df.columns) == 1:
+                continue
             return df
         except: 
             continue
@@ -184,17 +198,22 @@ if all([f_cw, f_lw, f_ly, f_inv]):
     inv_map = inv_map[inv_map['Total Stock'] > 0]
 
     # --- 3. PROCESSING AV FÖRSÄLJNINGSFILER ---
-    def process_sales(df):
-        df.columns = [c.strip() for c in df.columns]
+def process_sales(df):
+        df.columns = [str(c).replace('\ufeff', '').strip() for c in df.columns]
         
-        nmv_col = next((c for c in df.columns if c.lower() == 'nmv'), 'NMV')
-        sold_col = next((c for c in df.columns if 'sold articles' in c.lower()), 'Sold articles')
-        disc_col = next((c for c in df.columns if 'sold discount rate' in c.lower()), None)
+        # Säkert uppslag av kolumner med fallback till 0.0 om kolumn saknas
+        nmv_col = next((c for c in df.columns if c.lower() == 'nmv'), None)
+        sold_col = next((c for c in df.columns if 'sold' in c.lower() and 'discount' not in c.lower()), None)
+        disc_col = next((c for c in df.columns if 'sold discount rate' in c.lower() or 'discount rate' in c.lower()), None)
         
+        if not sold_col or not nmv_col:
+            st.error(f"Fel filformat! Saknar 'NMV' eller 'Sold articles'. Hittade kolumner: {list(df.columns)}")
+            st.stop()
+            
         df['NMV_EUR'] = df[nmv_col].apply(clean_val)
         df['Sold'] = df[sold_col].apply(clean_val)
         
-        # Läser av kolumn P (Sold discount rate)
+        # Läser av Sold discount rate (kolumn P)
         if disc_col:
             df['Sold_Disc_Rate'] = df[disc_col].apply(clean_val)
         else:
