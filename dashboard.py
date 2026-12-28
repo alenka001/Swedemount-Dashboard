@@ -198,7 +198,7 @@ if all([f_cw, f_lw, f_ly, f_inv]):
     inv_map = inv_map[inv_map['Total Stock'] > 0]
 
     # --- 3. PROCESSING AV FÖRSÄLJNINGSFILER ---
-def process_sales(df):
+    def process_sales(df):
         df.columns = [str(c).replace('\ufeff', '').strip() for c in df.columns]
         
         # Säkert uppslag av kolumner med fallback till 0.0 om kolumn saknas
